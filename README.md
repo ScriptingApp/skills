@@ -1,6 +1,6 @@
 # Scripting App Skills
 
-A collection of skills for the **Scripting app** AI agent, covering visual customization, rich chat output, web and media tools, messaging, and developer workflows.
+A collection of skills for the **Scripting app** AI agent, covering visual customization, rich chat output, web and media tools, messaging, travel lookups, and developer workflows.
 
 ## Available Skills
 
@@ -8,6 +8,7 @@ Click **Import** to open the skill directly in Scripting.
 
 | Skill | Description | Install |
 |---|---|---|
+| [12306-ticket](./12306-ticket) | Query China Railway (12306) seat availability and station codes with zero dependencies: train numbers, departure/arrival times, durations, and remaining tickets per seat class. Query only — no login, no fares. | [Import](https://scripting.fun/import_skills?urls=%5B%22https%3A%2F%2Fgithub.com%2FScriptingApp%2Fskills%2Ftree%2Fmain%2F12306-ticket%22%5D) |
 | [ask-user](./ask-user) | Ask questions, request clarification or confirmation, and let users choose answers through native inline cards with single-choice, multiple-choice, and optional custom text input. Answers return to the same chat. | [Import](https://scripting.fun/import_skills?urls=%5B%22https%3A%2F%2Fgithub.com%2FScriptingApp%2Fskills%2Ftree%2Fmain%2Fask-user%22%5D) |
 | [design-scripting-custom-gradient-background](./design-scripting-custom-gradient-background) | Add reusable custom gradient backgrounds to Scripting pages, with light and dark color schemes, configurable directions, persistence, and readability checks. | [Import](https://scripting.fun/import_skills?urls=%5B%22https%3A%2F%2Fgithub.com%2FScriptingApp%2Fskills%2Ftree%2Fmain%2Fdesign-scripting-custom-gradient-background%22%5D) |
 | [google-workspace](./google-workspace) | Call Gmail, Google Calendar, and Google Tasks REST APIs from Scripting Runtime with shared Keychain OAuth. | [Import](https://scripting.fun/import_skills?urls=%5B%22https%3A%2F%2Fgithub.com%2FScriptingApp%2Fskills%2Ftree%2Fmain%2Fgoogle-workspace%22%5D) |
