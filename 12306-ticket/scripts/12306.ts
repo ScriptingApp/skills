@@ -159,8 +159,6 @@ async function main(req: Request) {
   return `未知 command：${command}（可用 tickets / stations / date）`
 }
 
-const G: any = globalThis as any
-
 const params: Request = (Script.queryParameters as unknown as Request) ?? { command: 'date' }
 
 function finish(result: unknown) {
