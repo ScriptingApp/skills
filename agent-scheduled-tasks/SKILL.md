@@ -59,7 +59,7 @@ scripting-ts run <skill-dir>/scripts/push.ts --queryparameters '{"session":"<uui
 | `session` | string | Agent chat session id. Required for `schedule` |
 | `text` | string | Message to send. Required for `schedule` |
 | `delay` | number | Seconds from now. **Testing/debug only** — real schedules use `at` |
-| `at` | string | When to run: `"HH:MM"` (next occurrence) or `"YYYY-MM-DD HH:MM"`. This is the normal way to schedule |
+| `at` | string | When to run: `"yyyy-MM-dd HH:mm:ss"` for a one-shot (e.g. `"2026-12-04 18:00:00"`), or `"HH:mm"` for a time-of-day task (recurring or next occurrence). This is the normal way to schedule |
 | `repeat` | `"none"` \| `"daily"` \| `"weekly"` | Default `none`. Not valid with an absolute date |
 | `weekday` | number | `1` = Sunday … `7` = Saturday, for `repeat: "weekly"` |
 | `subtitle` | string | Task description, shown as the notification subtitle. Display only; defaults to the first 40 characters of `text` |
@@ -76,7 +76,7 @@ A normal call is just four things — **session id, task description (subtitle),
 --queryparameters '{"session":"<uuid>","subtitle":"每日例程","text":"开始今天的例程。","at":"08:00","repeat":"daily"}'
 ```
 
-`at` is the schedule: `"HH:MM"` means the next time the clock reaches it, `"YYYY-MM-DD HH:MM"` pins an exact date. `delay` exists only for smoke-testing a notification right now; do not use it for real tasks.
+`at` is the schedule: `"2026-12-04 18:00:00"` pins an exact date and time, `"HH:mm"` means a time of day used by repeating tasks (or the next time the clock reaches it). `delay` exists only for smoke-testing a notification right now; do not use it for real tasks.
 
 The notification **title and body are not parameters** — they are generated: the title is the fixed marker the shortcut automation matches, the body is the deep link the shortcut opens. Overriding either would silently break delivery, so the script ignores them.
 
@@ -86,8 +86,8 @@ Examples:
 # today (or tomorrow, whichever comes first) at 17:30
 --queryparameters '{"session":"<uuid>","subtitle":"看一下排期","text":"提醒我看一下今天的排期","at":"17:30"}'
 
-# a specific date
---queryparameters '{"session":"<uuid>","subtitle":"周报","text":"整理本周周报","at":"2026-12-04 18:00"}'
+# a specific date and time
+--queryparameters '{"session":"<uuid>","subtitle":"周报","text":"整理本周周报","at":"2026-12-04 18:00:00"}'
 
 # every day at 08:00
 --queryparameters '{"session":"<uuid>","subtitle":"每日例程","text":"开始今天的例程","at":"08:00","repeat":"daily"}'

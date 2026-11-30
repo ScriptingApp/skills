@@ -48,7 +48,7 @@ function summarizePending(item: any) {
   } else if (trigger?.dateComponents) {
     const dc = trigger.dateComponents
     const picked: any = {}
-    for (const key of ["year", "month", "day", "hour", "minute", "weekday"]) {
+    for (const key of ["year", "month", "day", "hour", "minute", "second", "weekday"]) {
       if (dc[key] != null) picked[key] = dc[key]
     }
     out.trigger = { type: trigger.repeats ? "calendarRepeating" : "calendar", repeats: trigger.repeats === true, dateComponents: picked }

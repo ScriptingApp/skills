@@ -9,7 +9,7 @@
 //   session  Agent chat session id (required for schedule)
 //   text     message to send (required for schedule)
 //   delay    seconds from now -> one-shot time-interval trigger
-//   at       "HH:MM" or "YYYY-MM-DD HH:MM" -> calendar trigger
+//   at       "yyyy-MM-dd HH:mm:ss" (one-shot) or "HH:mm" (recurring / next occurrence)
 //   repeat   "none" (default) | "daily" | "weekly"  (weekly needs weekday)
 //   weekday  1=Sunday ... 7=Saturday, used with repeat=weekly
 //   subtitle task description, shown as the notification subtitle (display only)
@@ -64,11 +64,13 @@ function makeTrigger(p: Params): { trigger: any; desc: Record<string, any> } {
   }
 
   const at = String(p.at ?? "").trim()
-  if (!at) throw new Error("provide delay (seconds) or at (\"HH:MM\" / \"YYYY-MM-DD HH:MM\")")
+  if (!at) throw new Error('provide at ("yyyy-MM-dd HH:mm:ss", or "HH:mm" for a recurring task)')
 
-  const full = at.match(/^(\d{4})-(\d{1,2})-(\d{1,2})[ T](\d{1,2}):(\d{2})$/)
+  // Absolute date + time, standard form: "2026-12-04 18:00:00" (seconds optional).
+  // Hyphen-separated times ("18-00-00") are still accepted for tolerance.
+  const full = at.match(/^(\d{4})-(\d{1,2})-(\d{1,2})[ T](\d{1,2})[-:](\d{2})(?:[-:](\d{2}))?$/)
   if (full) {
-    const [, y, mo, d, h, mi] = full
+    const [, y, mo, d, h, mi, ss] = full
     if (p.repeat && p.repeat !== "none") {
       throw new Error("repeat is not supported together with an absolute date")
     }
@@ -78,14 +80,15 @@ function makeTrigger(p: Params): { trigger: any; desc: Record<string, any> } {
     dc.day = Number(d)
     dc.hour = Number(h)
     dc.minute = Number(mi)
+    dc.second = ss == null ? 0 : Number(ss)
     return {
       trigger: new CalendarNotificationTrigger({ dateMatching: dc, repeats: false }),
-      desc: { type: "date", at: `${y}-${mo}-${d} ${h}:${mi}` },
+      desc: { type: "date", at: `${y}-${mo}-${d} ${h}:${mi}:${ss ?? "00"}` },
     }
   }
 
-  const time = at.match(/^(\d{1,2}):(\d{2})$/)
-  if (!time) throw new Error("cannot parse at: " + at)
+  // Time of day for recurring / next-occurrence tasks: "08:00" ("08-00" also accepted).  const time = at.match(/^(\d{1,2})[-:](\d{2})$/)
+  if (!time) throw new Error('cannot parse at: ' + at + ' (expected "yyyy-MM-dd HH:mm:ss" or "HH:mm")')
   const hour = Number(time[1])
   const minute = Number(time[2])
   if (hour > 23 || minute > 59) throw new Error("invalid time: " + at)
