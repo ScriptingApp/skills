@@ -87,7 +87,8 @@ function makeTrigger(p: Params): { trigger: any; desc: Record<string, any> } {
     }
   }
 
-  // Time of day for recurring / next-occurrence tasks: "08:00" ("08-00" also accepted).  const time = at.match(/^(\d{1,2})[-:](\d{2})$/)
+  // Time of day for recurring / next-occurrence tasks: "08:00" ("08-00" also accepted).
+  const time = at.match(/^(\d{1,2})[-:](\d{2})$/)
   if (!time) throw new Error('cannot parse at: ' + at + ' (expected "yyyy-MM-dd HH:mm:ss" or "HH:mm")')
   const hour = Number(time[1])
   const minute = Number(time[2])
