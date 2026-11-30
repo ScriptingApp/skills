@@ -38,6 +38,14 @@ scripting://agent?sessionId=<session uuid>&text=<percent-encoded text>&autoSend=
 
 So "send this text into *that existing* conversation" has no documented API. The deep link is the only route found so far.
 
+## Length limit
+
+A URL that travels inside a notification body is capped at **256 characters** (the app truncates by bytes). Direct `openURL` handles 400+ characters fine, so the limit belongs to the notification payload, not to the deep link or the shortcut.
+
+Measured 2026-12-01: a 463-character URL delivered via notification body arrived as exactly 256 characters, ending mid-escape (`%E5%9D` of `%E5%9D%8A`). The same URL opened directly from a shortcut worked.
+
+Consequences for this skill: keep `text` a short trigger phrase (~16 Chinese characters) and store the detailed brief in the workspace memory. `push.ts` rejects anything longer than 256 and reports the remaining budget.
+
 ## Testing by hand
 
 1. Build the URL (or take it from `push.ts --dry-run`).

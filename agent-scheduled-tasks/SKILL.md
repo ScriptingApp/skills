@@ -64,11 +64,11 @@ scripting-ts run <skill-dir>/scripts/push.ts --queryparameters '{"session":"<uui
 | `weekday` | number | `1` = Sunday … `7` = Saturday, for `repeat: "weekly"` |
 | `subtitle` | string | Task description, shown as the notification subtitle. Display only; defaults to the first 40 characters of `text` |
 | `silent` | boolean | Deliver without sound (still tappable) |
-| `marker` | boolean | Append a `⟦asp⟧` tail to the text, so the Agent can tell a scheduled message apart from a typed one |
+| `marker` | boolean | Append a `⟦asp⟧` tail to the text so the Agent can tell a scheduled message apart from a typed one. Costs 27 of the 256 body characters |
 | `dryRun` | boolean | Build and return the URL, schedule nothing |
 | `ids` | string[] | `cancel` only these identifiers instead of all of this skill's |
 
-Output is JSON: `url`, `trigger`, `scheduled`, `identifier`, `pendingCount`, `cleanupParameters`.
+Output is JSON: `url`, `urlLength`, `budget`, `trigger`, `scheduled`, `identifier`, `pendingCount`, `cleanupParameters`.
 
 A normal call is just four things — **session id, task description (subtitle), prompt, time**:
 
@@ -133,6 +133,30 @@ Rules:
 - Do this when the turn came from a schedule (with `marker: true` the text ends with `⟦asp⟧`) or when the user asks to clean up. Do not touch other chats' notifications unasked.
 - Use `delivered`, not `purge`, unless the same chat has no upcoming schedules left — `purge` also cancels pending ones.
 - Lifecycle: `push` (pending) → fires and is tapped (delivered) → agent replies and runs the delivered cleanup → nothing left behind.
+
+# The 256-character body limit (hard)
+
+The app stores a notification body in a field capped at **256 characters** and truncates by raw bytes. A longer deep link ends in the middle of a `%XX` escape, so tapping it silently does nothing. Measured 2026-12-01: a 463-character link was cut to exactly 256 characters, ending at `%E5%9D` (half of `%E5%9D%8A`).
+
+Budget for one chat with `autoSend`:
+
+| Part | Chars |
+|------|-------|
+| `scripting://agent?sessionId=<uuid>&text=` | ~70 |
+| `&autoSend=true` | 15 |
+| optional `⟦asp⟧` marker + newlines | 27 |
+| **left for `text`** | **~170 without marker, ~144 with** |
+
+A Chinese character costs 9 chars once percent-encoded, ASCII 1. So the practical ceiling is **~16 Chinese characters** (19 without the marker).
+
+## `text` is a trigger phrase, not an instruction
+
+Keep the prompt short and make it point at the real brief:
+
+- Put the detailed instructions in the workspace memory (or a file in the workspace), and say so in the trigger: `"非农已出，按策略文档判定"` — 192 chars total, 64 to spare.
+- Do **not** pack thresholds, positions and output formats into `text`: a 40-character brief is already 687 chars and is rejected.
+- `push.ts` refuses anything above 256 and reports the leftover budget. Run with `dryRun: true` first: the result carries `urlLength` and `budget`.
+- `marker: true` costs 27 of those characters. Only turn it on when the budget allows; `cleanup` can target notifications by session without it.
 
 # How delivery works
 

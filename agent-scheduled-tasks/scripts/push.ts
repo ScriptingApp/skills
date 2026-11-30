@@ -26,6 +26,12 @@
 import { Notification, Script } from "scripting"
 
 const KIND = "agent-scheduled-tasks"
+/**
+ * The app truncates a notification body at 256 characters, cutting raw bytes, so a
+ * longer deep link arrives malformed and silently does nothing. Measured 2026-12-01:
+ * a 463-character body came back cut at exactly 256, mid-way through a %XX escape.
+ */
+const MAX_BODY_CHARS = 256
 /** Default notification title: an automation matches on this string. Kept in plain ASCII to avoid collisions with other Scripting notifications. */
 const TITLE_MARKER = "ScriptingAgentTask"
 
@@ -189,8 +195,29 @@ async function run() {
   const url = buildURL(session, text)
   const { trigger, desc } = makeTrigger(p)
 
+  // Fail loudly instead of scheduling a link that will be truncated into garbage.
+  if (url.length > MAX_BODY_CHARS) {
+    const overhead = url.length - encodeURIComponent(text).length
+    throw new Error(
+      `notification body would be ${url.length} chars, but the app truncates it at ${MAX_BODY_CHARS} ` +
+        `(the tap link would break). Overhead is ${overhead} chars, leaving ${MAX_BODY_CHARS - overhead} ` +
+        `for text = roughly ${Math.floor((MAX_BODY_CHARS - overhead) / 9)} Chinese characters. ` +
+        `Use a short trigger phrase and keep the detailed instructions in the workspace memory.`
+    )
+  }
+
   if (p.dryRun) {
-    return { action, dryRun: true, session, text, url, trigger: desc, scheduled: false }
+    return {
+      action,
+      dryRun: true,
+      session,
+      text,
+      url,
+      urlLength: url.length,
+      budget: MAX_BODY_CHARS - url.length,
+      trigger: desc,
+      scheduled: false,
+    }
   }
 
   const ok = await Notification.schedule({
@@ -213,6 +240,7 @@ async function run() {
     session,
     text,
     url,
+    urlLength: url.length,
     trigger: desc,
     scheduled: ok,
     identifier: latest?.identifier ?? null,
