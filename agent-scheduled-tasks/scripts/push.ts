@@ -12,15 +12,16 @@
 //   at       "HH:MM" or "YYYY-MM-DD HH:MM" -> calendar trigger
 //   repeat   "none" (default) | "daily" | "weekly"  (weekly needs weekday)
 //   weekday  1=Sunday ... 7=Saturday, used with repeat=weekly
-//   title    notification title override (default: the "Scripting定时任务通知" marker)
-//   subtitle notification subtitle override (default: a short task description taken from text)
-//   desc     task description shown as the notification subtitle
-//   body     notification body override (default: the JSON payload below)
+//   subtitle task description, shown as the notification subtitle (display only)
 //   silent   true to deliver without sound
 //   marker   true to append a small "⟦asp⟧" tail to the text, so the Agent can
 //            recognise a scheduled message and clean the delivered notification
 //   dryRun   true to only build and return the URL
 //   ids      array, cancel only these notification identifiers
+//
+// The title and body are intentionally NOT parameters: the title is the marker the
+// Shortcuts automation matches, and the body IS the deep link the shortcut opens.
+// Overriding either would silently break delivery.
 
 import { Notification, Script } from "scripting"
 
@@ -36,10 +37,7 @@ type Params = {
   at?: string
   repeat?: "none" | "daily" | "weekly"
   weekday?: number
-  title?: string
   subtitle?: string
-  desc?: string
-  body?: string
   silent?: boolean
   marker?: boolean
   dryRun?: boolean
@@ -192,13 +190,9 @@ async function run() {
   }
 
   const ok = await Notification.schedule({
-    title: p.title ?? TITLE_MARKER,
-    subtitle:
-      p.subtitle ??
-      (p.desc ? String(p.desc) : text.replace(/\s+/g, " ").slice(0, 40)),
-    body:
-      p.body ??
-      url,
+    title: TITLE_MARKER,
+    subtitle: p.subtitle ? String(p.subtitle) : text.replace(/\s+/g, " ").slice(0, 40),
+    body: url,
     silent: p.silent === true,
     trigger,
     threadIdentifier: "agent-scheduled-tasks",

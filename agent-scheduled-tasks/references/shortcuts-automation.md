@@ -7,7 +7,7 @@ Status: **verified on device 2026-12-01.** A notification scheduled by `push.ts`
 | Piece | Value |
 |-------|-------|
 | Notification title | `ScriptingAgentTask` (ASCII marker; automation matches "title contains") |
-| Subtitle | task description (`desc`), display only |
+| Subtitle | task description (`subtitle`), display only |
 | Body | the ready deep link `scripting://agent?sessionId=…&text=…&autoSend=true` |
 | Shortcut | `Agent Task Runner`: **one** action — Open URLs, input = Shortcut Input |
 | Automation | Notification, app Scripting, title contains `ScriptingAgentTask`, Run Immediately |

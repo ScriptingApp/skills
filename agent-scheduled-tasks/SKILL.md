@@ -58,29 +58,45 @@ scripting-ts run <skill-dir>/scripts/push.ts --queryparameters '{"session":"<uui
 | `action` | `"schedule"` (default) \| `"list"` \| `"cancel"` | What to do |
 | `session` | string | Agent chat session id. Required for `schedule` |
 | `text` | string | Message to send. Required for `schedule` |
-| `delay` | number | Seconds from now; one-shot time-interval trigger |
-| `at` | string | `"HH:MM"` (fires at the next matching time) or `"YYYY-MM-DD HH:MM"` |
+| `delay` | number | Seconds from now. **Testing/debug only** — real schedules use `at` |
+| `at` | string | When to run: `"HH:MM"` (next occurrence) or `"YYYY-MM-DD HH:MM"`. This is the normal way to schedule |
 | `repeat` | `"none"` \| `"daily"` \| `"weekly"` | Default `none`. Not valid with an absolute date |
 | `weekday` | number | `1` = Sunday … `7` = Saturday, for `repeat: "weekly"` |
-| `title` / `body` | string | Notification text override |
+| `subtitle` | string | Task description, shown as the notification subtitle. Display only; defaults to the first 40 characters of `text` |
 | `silent` | boolean | Deliver without sound (still tappable) |
 | `marker` | boolean | Append a `⟦asp⟧` tail to the text, so the Agent can tell a scheduled message apart from a typed one |
 | `dryRun` | boolean | Build and return the URL, schedule nothing |
 | `ids` | string[] | `cancel` only these identifiers instead of all of this skill's |
 
-Output is JSON: `url`, `trigger`, `scheduled`, `identifier`, `pendingCount`.
+Output is JSON: `url`, `trigger`, `scheduled`, `identifier`, `pendingCount`, `cleanupParameters`.
+
+A normal call is just four things — **session id, task description (subtitle), prompt, time**:
+
+```
+--queryparameters '{"session":"<uuid>","subtitle":"每日例程","text":"开始今天的例程。","at":"08:00","repeat":"daily"}'
+```
+
+`at` is the schedule: `"HH:MM"` means the next time the clock reaches it, `"YYYY-MM-DD HH:MM"` pins an exact date. `delay` exists only for smoke-testing a notification right now; do not use it for real tasks.
+
+The notification **title and body are not parameters** — they are generated: the title is the fixed marker the shortcut automation matches, the body is the deep link the shortcut opens. Overriding either would silently break delivery, so the script ignores them.
 
 Examples:
 
 ```
-# one-shot in 10 minutes
---queryparameters '{"session":"<uuid>","text":"提醒我看一下今天的排期","delay":600}'
+# today (or tomorrow, whichever comes first) at 17:30
+--queryparameters '{"session":"<uuid>","subtitle":"看一下排期","text":"提醒我看一下今天的排期","at":"17:30"}'
+
+# a specific date
+--queryparameters '{"session":"<uuid>","subtitle":"周报","text":"整理本周周报","at":"2026-12-04 18:00"}'
 
 # every day at 08:00
---queryparameters '{"session":"<uuid>","text":"开始今天的例程","at":"08:00","repeat":"daily"}'
+--queryparameters '{"session":"<uuid>","subtitle":"每日例程","text":"开始今天的例程","at":"08:00","repeat":"daily"}'
 
 # every Monday 09:30
---queryparameters '{"session":"<uuid>","text":"周会准备","at":"09:30","repeat":"weekly","weekday":2}'
+--queryparameters '{"session":"<uuid>","subtitle":"周会准备","text":"周会准备","at":"09:30","repeat":"weekly","weekday":2}'
+
+# smoke test only: 30 seconds from now
+--queryparameters '{"session":"<uuid>","subtitle":"链路测试","text":"测试消息","delay":30}'
 
 # inspect / clear
 --queryparameters '{"action":"list"}'
@@ -124,7 +140,7 @@ The script schedules a **local notification** that carries everything in its own
 
 | Field | Value |
 |-------|-------|
-| title | `ScriptingAgentTask` (ASCII marker an automation can match; override with `title`) |
+| title | `ScriptingAgentTask` — fixed marker the automation matches |
 | subtitle | a short task description (`desc`, defaults to the first 40 chars of the text) |
 | body | the ready deep link: `scripting://agent?sessionId=…&text=…&autoSend=true` |
 | `tapAction` | `openURL` → `scripting://agent?sessionId=…&text=…&autoSend=true` |
