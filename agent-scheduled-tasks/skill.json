@@ -1,5 +1,4 @@
 {
-  "icon": "calendar.badge.clock",
-  "color": "systemOrange",
-  "iconImage": null
+  "color" : "rgba(238, 92, 98,1)",
+  "icon" : "calendar.badge.clock"
 }

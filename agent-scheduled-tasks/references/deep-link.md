@@ -18,13 +18,15 @@ scripting://agent?sessionId=<session uuid>&text=<percent-encoded text>&autoSend=
 |------|--------|
 | Existing session + `autoSend=true`, Chinese text | Message appeared in that session and the Agent started answering |
 | Used as `Notification.schedule({ tapAction: { type: "openURL", url } })` | Works; the notification is tappable from the lock screen / Notification Center |
-| Same URL built by the skill script (`scripts/push.ts`) | Works, `dryRun` output can be pasted into Safari to test by hand |
+| Same URL built by hand and opened | Works; `push.ts --dryRun` still prints the parameters if you want to assemble one |
+
+As of 2026-12-04 the skill no longer sends through the link: a Shortcuts automation reads the notification's subtitle (session id) and body (task) into the Agent's "open existing chat" App Intent. The link survives only as the tap action, with no `text`.
 
 ## Not verified
 
 - `autoSend=false` or omitted — presumably opens the chat with a prefilled draft.
 - Omitting `sessionId` — presumably opens a new chat; unclear whether `text` is carried over.
-- Empty `text` — probably just opens the session.
+- Omitting `text` (what the skill's tap action does now) — expected to just open the session; not confirmed on device.
 - `autoSend=1` / `TRUE` — only `true` has been exercised.
 - A non-existent `sessionId` — expected to fail silently.
 
@@ -40,14 +42,16 @@ So "send this text into *that existing* conversation" has no documented API. The
 
 ## Length limit
 
-A URL that travels inside a notification body is capped at **256 characters** (the app truncates by bytes). Direct `openURL` handles 400+ characters fine, so the limit belongs to the notification payload, not to the deep link or the shortcut.
+The cap belongs to one notification field, not to the deep link: the app stores a notification **body** in a 256-character slot and truncates by raw bytes. Direct `openURL`, and a notification's `tapAction` URL, are a different path — a 463-character link opened straight from a shortcut worked, and a 274-character link scheduled inside `tapAction` was delivered intact.
 
-Measured 2026-12-01: a 463-character URL delivered via notification body arrived as exactly 256 characters, ending mid-escape (`%E5%9D` of `%E5%9D%8A`). The same URL opened directly from a shortcut worked.
+Measured 2026-12-01: a 463-character URL delivered via notification **body** arrived as exactly 256 characters, ending mid-escape (`%E5%9D` of `%E5%9D%8A`), so tapping it did nothing. The same URL opened directly worked.
 
-Consequences for this skill: keep `text` a short trigger phrase (~16 Chinese characters) and store the detailed brief in the workspace memory. `push.ts` rejects anything longer than 256 and reports the remaining budget.
+Consequences for this skill: the link only needs `sessionId` (for the tap action), so its length stopped mattering. What does matter is the **body**: it now carries the task text itself, so `push.ts` enforces the 256-character limit on `text` and reports `bodyLength` / `budget`.
+
+History: an earlier layout put the whole send-link in the body, which capped the task at ~16 Chinese characters. Reading the notification's Subtitle as a variable (instead of shifting the link into the body) removed that constraint entirely.
 
 ## Testing by hand
 
-1. Build the URL (or take it from `push.ts --dry-run`).
-2. Paste it into Safari's address bar, or schedule a notification with `delay: 5`.
-3. Tap / open it. The target chat should show the message as a user turn.
+1. Schedule a notification with `delay: 5` through `push.ts` (it needs the companion automation installed to actually deliver a message).
+2. Or paste a hand-built URL into Safari's address bar to check the link itself.
+3. The target chat should show the message as a user turn.

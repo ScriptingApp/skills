@@ -1,102 +1,116 @@
 ---
 name: agent-scheduled-tasks
-description: Deliver a message into an existing Scripting Agent chat session — immediately, at a scheduled time via a tappable local notification, or fully automatically through a Shortcuts automation (needs the companion "Agent Task Runner" shortcut installed once). Turns "send X into chat Y at 08:00" into a working poor-man's cron for the Agent.
+description: Deliver a message into an existing Scripting Agent chat session — immediately, at a scheduled time via a tappable local notification, or through a Shortcuts notification automation (needs the companion "Agent Task Runner" shortcut installed once). Turns "send X into chat Y at 08:00" into a working poor-man's cron for the Agent.
 metadata:
   display_name: "Agent Scheduled Tasks"
   intent_patterns: "send message to agent chat, schedule agent task, cron for agent chat, recurring agent task, agent session id, deep link scripting://agent, 定时给会话发消息, 定时任务, 让 agent 定时干活, 周期任务, session id"
-  required_tools: "run_shell_command"
+  required_tools: "run_shell_command, agent_session"
 ---
 
 # Purpose
 
 Push one message into a **specific, already existing** Scripting Agent chat session, either right away or on a schedule. The message is submitted with `autoSend`, so the Agent starts working on it as if the user typed it.
 
-The Agent API cannot do this on its own: `ScriptingAgent.openSession(id)` only opens a chat, and `openNewChat()` always creates a new one. The working path is an **undocumented deep link** handled by the app itself:
+Neither `ScriptingAgent.openSession(id)` (opens a chat only) nor `openNewChat()` (always a new chat) can append a message. Delivery is built from two pieces that do work:
 
-```
-scripting://agent?sessionId=<uuid>&text=<percent-encoded>&autoSend=true
-```
+- a local notification whose **subtitle is the session id** and whose **body is the task text**;
+- a Shortcuts notification automation that reads those two fields into the Agent's "open existing chat" App Intent (`com.scripting.ios.OpenAgentHistoryChatIntent`).
 
-Verified end to end on 2026-12-01 (notification tap → message appeared in the target session). Details and the still-unverified variants: `references/deep-link.md`.
+A tap on the notification opens the same chat through the undocumented `scripting://agent?sessionId=…` deep link, without resending the text. Details: `references/deep-link.md`, `references/shortcuts-automation.md`.
 
-# Companion shortcut (install once, only needed for no-tap delivery)
+# Companion shortcut (required for delivery)
 
-Ask the user to install this before promising an automatic schedule:
+Ask the user to install it once, then create **one** automation — that is what turns a notification into a message:
 
-**Agent Task Runner** — https://www.icloud.com/shortcuts/50f679da34534bfabdf8778a14c9cb68
+**Scripting Agent Task Runner** — https://www.icloud.com/shortcuts/08bcafbbd0de4c50ae2fcf9fcb0d8aa1
 
-It is Apple-signed (no local certificate needed) and has a single action: Open URLs with Shortcut Input. After installing, the user creates **one** automation:
+It is Apple-signed (no local certificate needed) and holds a single action, `Open Agent History Chat`:
+
+| Action parameter | Taken from |
+|------------------|------------|
+| `sessionId` | the notification **Subtitle** |
+| `prompt` | the notification **Body** |
+| `autoSend` | `true` |
+
+So one automation serves every chat, and the notification layout below is not cosmetic — it is the wire format. Automation setup:
 
 1. Shortcuts → Automation → New Automation → **Notification**
 2. App: **Scripting**, title contains `ScriptingAgentTask`, Run Immediately
-3. Run: **Agent Task Runner**
+3. Run: **Scripting Agent Task Runner**
 
-With that in place, `push.ts` schedules and the automation delivers — no tap, and every task is defined purely by the script call. Without it, delivery still works but requires the user to tap the notification (its `tapAction` is the same deep link).
+Without the automation a notification is only a reminder: tapping it opens the chat but sends nothing.
 
-Verify with the user once (a `delay: 25` notification carrying a distinctive text) before relying on the schedule.
+**After every task you schedule, present this install link to the user as a clickable link** (a Markdown link), so they can install the shortcut if they have not already:
+
+[Install Scripting Agent Task Runner](https://www.icloud.com/shortcuts/08bcafbbd0de4c50ae2fcf9fcb0d8aa1)
+
+Do not assume it is installed — re-offer the link at the end of each scheduling turn.
 
 # Getting the session id
 
-Ask the user for it — do not guess or fabricate ids.
+You already have the tool for this: **`agent_session`** (the chat-side tool, not a script API).
 
-1. User opens the Agent chat history list.
-2. Long-press the target conversation → copy its id.
-3. The id is a UUID (`8-4-4-4-12`, e.g. `B7215D3F-05B1-4D73-BEE2-DED6C3AEA5C8`).
+| Target chat | Call |
+|-------------|------|
+| The chat you are answering in | `agent_session` → `command: "info"` (no args) → use `session_id` |
+| Another chat that is currently open | `command: "list"` → take the `session_id` of the one you want |
+| A chat only present in stored history | `list` does not include it — ask the user to long-press it in the chat history and copy the id |
 
-If no id is provided, stop and ask. A wrong id silently sends nothing.
+`info` also returns `title` and `workspace_id`; `session_id` is the value `push.ts` wants. Do **not** use `workspace_id` — it is a different UUID, and a wrong id sends nothing at all.
+
+Only ask the user when `info`/`list` cannot answer. Never fabricate an id.
 
 # Script
 
 `scripts/push.ts` — one script, three actions. Run it with `scripting-ts run` and pass parameters as JSON.
 
 ```
-scripting-ts run <skill-dir>/scripts/push.ts --queryparameters '{"session":"<uuid>","text":"...","delay":30}'
+scripting-ts run <skill-dir>/scripts/push.ts --queryparameters '{"session":"<uuid>","text":"测试消息","delay":30}'
 ```
 
 | Parameter | Type | Notes |
 |-----------|------|-------|
 | `action` | `"schedule"` (default) \| `"list"` \| `"cancel"` | What to do |
-| `session` | string | Agent chat session id. Required for `schedule` |
-| `text` | string | Message to send. Required for `schedule` |
-| `delay` | number | Seconds from now. **Testing/debug only** — real schedules use `at` |
+| `session` | string | Agent chat session id. Required for `schedule`. Lands in the notification **subtitle**, where the automation reads it |
+| `text` | string | The task itself — what the Agent receives. Required for `schedule`. Lands in the notification **body**, so ≤256 characters |
 | `at` | string | When to run: `"yyyy-MM-dd HH:mm:ss"` for a one-shot (e.g. `"2026-12-04 18:00:00"`), or `"HH:mm"` for a time-of-day task (recurring or next occurrence). This is the normal way to schedule |
 | `repeat` | `"none"` \| `"daily"` \| `"weekly"` | Default `none`. Not valid with an absolute date |
 | `weekday` | number | `1` = Sunday … `7` = Saturday, for `repeat: "weekly"` |
-| `subtitle` | string | Task description, shown as the notification subtitle. Display only; defaults to the first 40 characters of `text` |
-| `silent` | boolean | Deliver without sound (still tappable) |
-| `marker` | boolean | Append a `⟦asp⟧` tail to the text so the Agent can tell a scheduled message apart from a typed one. Costs 27 of the 256 body characters |
-| `dryRun` | boolean | Build and return the URL, schedule nothing |
+| `delay` | number | Seconds from now. **Testing/debug only** — real schedules use `at` |
+| `silent` | boolean | Deliver without sound (still delivers the task) |
+| `marker` | boolean | Append a `⟦asp⟧` tail to `text` so the Agent can tell a scheduled message apart from a typed one. Costs 2 body characters |
+| `dryRun` | boolean | Build and return everything, schedule nothing |
 | `ids` | string[] | `cancel` only these identifiers instead of all of this skill's |
 
-Output is JSON: `url`, `urlLength`, `budget`, `trigger`, `scheduled`, `identifier`, `pendingCount`, `cleanupParameters`.
+Output is JSON: `subtitle`, `body`, `bodyLength`, `budget`, `openURL`, `trigger`, `scheduled`, `identifier`, `pendingCount`, `cleanupParameters`.
 
-A normal call is just four things — **session id, task description (subtitle), prompt, time**:
+A normal call is three things — **session id, task, time**:
 
 ```
---queryparameters '{"session":"<uuid>","subtitle":"每日例程","text":"开始今天的例程。","at":"08:00","repeat":"daily"}'
+--queryparameters '{"session":"<uuid>","text":"开始今天的例程。","at":"08:00","repeat":"daily"}'
 ```
 
 `at` is the schedule: `"2026-12-04 18:00:00"` pins an exact date and time, `"HH:mm"` means a time of day used by repeating tasks (or the next time the clock reaches it). `delay` exists only for smoke-testing a notification right now; do not use it for real tasks.
 
-The notification **title and body are not parameters** — they are generated: the title is the fixed marker the shortcut automation matches, the body is the deep link the shortcut opens. Overriding either would silently break delivery, so the script ignores them.
+The notification **title is not a parameter** — it is the fixed marker `ScriptingAgentTask`, kept in plain ASCII so it collides with nothing else. The subtitle is the session id and the body is `text`; both are generated, because that is the shape the companion automation reads.
 
 Examples:
 
 ```
 # today (or tomorrow, whichever comes first) at 17:30
---queryparameters '{"session":"<uuid>","subtitle":"看一下排期","text":"提醒我看一下今天的排期","at":"17:30"}'
+--queryparameters '{"session":"<uuid>","text":"提醒我看一下今天的排期","at":"17:30"}'
 
 # a specific date and time
---queryparameters '{"session":"<uuid>","subtitle":"周报","text":"整理本周周报","at":"2026-12-04 18:00:00"}'
+--queryparameters '{"session":"<uuid>","text":"整理本周周报","at":"2026-12-04 18:00:00"}'
 
 # every day at 08:00
---queryparameters '{"session":"<uuid>","subtitle":"每日例程","text":"开始今天的例程","at":"08:00","repeat":"daily"}'
+--queryparameters '{"session":"<uuid>","text":"开始今天的例程。","at":"08:00","repeat":"daily"}'
 
 # every Monday 09:30
---queryparameters '{"session":"<uuid>","subtitle":"周会准备","text":"周会准备","at":"09:30","repeat":"weekly","weekday":2}'
+--queryparameters '{"session":"<uuid>","text":"周会准备","at":"09:30","repeat":"weekly","weekday":2}'
 
 # smoke test only: 30 seconds from now
---queryparameters '{"session":"<uuid>","subtitle":"链路测试","text":"测试消息","delay":30}'
+--queryparameters '{"session":"<uuid>","text":"测试消息","delay":30}'
 
 # inspect / clear
 --queryparameters '{"action":"list"}'
@@ -132,55 +146,54 @@ Rules:
 
 - Do this when the turn came from a schedule (with `marker: true` the text ends with `⟦asp⟧`) or when the user asks to clean up. Do not touch other chats' notifications unasked.
 - Use `delivered`, not `purge`, unless the same chat has no upcoming schedules left — `purge` also cancels pending ones.
-- Lifecycle: `push` (pending) → fires and is tapped (delivered) → agent replies and runs the delivered cleanup → nothing left behind.
+- Lifecycle: `push` (pending) → fires, the automation posts the task (delivered) → agent replies and runs the delivered cleanup → nothing left behind.
 
-# The 256-character body limit (hard)
+# Notification fields and the 256-character body cap
 
-The app stores a notification body in a field capped at **256 characters** and truncates by raw bytes. A longer deep link ends in the middle of a `%XX` escape, so tapping it silently does nothing. Measured 2026-12-01: a 463-character link was cut to exactly 256 characters, ending at `%E5%9D` (half of `%E5%9D%8A`).
+| Field | Value | Read by |
+|-------|-------|---------|
+| title | `ScriptingAgentTask` | the automation's title filter |
+| subtitle | the session id | the shortcut's `sessionId` |
+| body | `text` — the task | the shortcut's `prompt` |
+| `tapAction` | `openURL` → `scripting://agent?sessionId=…` (no text) | iOS, on tap |
 
-Budget for one chat with `autoSend`:
+The body is a hard-capped field: 256 characters, truncated by raw bytes (measured 2026-12-01 — a 463-character body arrived at exactly 256). Because the body *is* the prompt, that is the budget for the task itself:
 
-| Part | Chars |
-|------|-------|
-| `scripting://agent?sessionId=<uuid>&text=` | ~70 |
-| `&autoSend=true` | 15 |
-| optional `⟦asp⟧` marker + newlines | 27 |
-| **left for `text`** | **~170 without marker, ~144 with** |
+| Task length | Fits? |
+|-------------|-------|
+| ~85 Chinese characters | yes |
+| 256 ASCII characters | yes |
+| anything longer | `push.ts` refuses before scheduling |
 
-A Chinese character costs 9 chars once percent-encoded, ASCII 1. So the practical ceiling is **~16 Chinese characters** (19 without the marker).
+So write the trigger, not the whole playbook: `"非农已出，按策略文档判定"` is 12 characters and points at the real brief. Put thresholds, output formats and steps in the workspace memory or a file in the workspace, and let the message reference them. `dryRun: true` returns `bodyLength` / `budget` if you want to check first.
 
-## `text` is a trigger phrase, not an instruction
+`marker: true` adds `⟦asp⟧` to the body — 2 characters plus a space.
 
-Keep the prompt short and make it point at the real brief:
-
-- Put the detailed instructions in the workspace memory (or a file in the workspace), and say so in the trigger: `"非农已出，按策略文档判定"` — 192 chars total, 64 to spare.
-- Do **not** pack thresholds, positions and output formats into `text`: a 40-character brief is already 687 chars and is rejected.
-- `push.ts` refuses anything above 256 and reports the leftover budget. Run with `dryRun: true` first: the result carries `urlLength` and `budget`.
-- `marker: true` costs 27 of those characters. Only turn it on when the budget allows; `cleanup` can target notifications by session without it.
+Earlier versions carried the deep link in the body, which capped the task at ~16 Chinese characters. The link now rides in `tapAction`, which is not truncated (a 274-character link was verified), so it no longer competes for the 256.
 
 # How delivery works
 
-The script schedules a **local notification** that carries everything in its own fields, and whose `tapAction` is the same deep link:
+The script schedules a **local notification** whose fields are the message:
 
 | Field | Value |
 |-------|-------|
-| title | `ScriptingAgentTask` — fixed marker the automation matches |
-| subtitle | a short task description (`desc`, defaults to the first 40 chars of the text) |
-| body | the ready deep link: `scripting://agent?sessionId=…&text=…&autoSend=true` |
-| `tapAction` | `openURL` → `scripting://agent?sessionId=…&text=…&autoSend=true` |
+| title | `ScriptingAgentTask` — fixed marker |
+| subtitle | the target chat's session id |
+| body | the task text |
+| `tapAction` | `openURL` → `scripting://agent?sessionId=…` |
 
-Two ways to consume it:
+Then one of two things happens:
 
-1. **Tap it** — the deep link fires and the message lands in the chat.
-2. **Let a Shortcuts automation read it** — verified working: a notification automation on the Scripting app passes the notification **body** to the shortcut as Shortcut Input, and `Agent Task Runner` simply opens it. No tap needed, and every task is defined purely by what `push.ts` scheduled. Recipe: `references/shortcuts-automation.md`.
+1. **The automation delivers it (normal path)** — the notification trigger runs `Scripting Agent Task Runner`, which reads Subtitle into `sessionId`, Body into `prompt`, and sends with `autoSend`. Verified 2026-12-04: the body text appeared in the target chat within a second of delivery.
+2. **The user taps it** — the tap action opens the chat without sending anything, so nothing is duplicated. Opening a session with no `text` is the deep link's least-tested variant; if it ever stops working the notification is simply a reminder.
 
-A script cannot wake itself on a timer (iOS suspends it), so one of those two is always the last hop.
+A script cannot wake itself on a timer (iOS suspends it), so the automation (or a tap) is always the last hop.
 
 # Gotchas
 
 - `TimeIntervalNotificationTrigger` / `CalendarNotificationTrigger` / `DateComponents` are **globals**. Do not `import` them from `"scripting"` — you get `undefined is not a constructor`.
-- `text` must be percent-encoded; the script does it. Hand-built URLs must too, or the message gets truncated at the first `&` or space.
-- Values coming back from a URL are always strings; `autoSend=true` is a literal in the URL, not a boolean prop.
+- `text` is sent verbatim as the body, so multi-line text is collapsed to one line by the script; keep it under 256 characters.
+- The deep link only appears in `tapAction` now; a hand-built send URL still works, but the automation renders it unnecessary — and any `text` in the link would post a second message.
 - Every notification this skill creates carries `userInfo.kind = "agent-scheduled-tasks"`, so `list` / `cancel` only touch its own notifications and never the user's other ones.
 - Notification permission is granted once per app run; the first `schedule` may prompt.
 - `scripting-ts project` / `eval` cannot be used to test `ScriptingAgent`, but this skill does not need that API at all — it only needs `Notification` plus the deep link.

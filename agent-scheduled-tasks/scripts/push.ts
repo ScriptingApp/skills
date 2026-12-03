@@ -1,35 +1,38 @@
-// Schedule / list / cancel local notifications whose tap opens a Scripting Agent chat
-// and auto-sends a message into it (undocumented `scripting://agent` deep link).
+// Schedule / list / cancel local notifications that deliver a task into a Scripting
+// Agent chat (undocumented `scripting://agent` deep link).
 //
 // Run with:
-//   scripting-ts run <skill>/scripts/push.ts --queryparameters '{"session":"<uuid>","text":"...","delay":30}'
+//   scripting-ts run <skill>/scripts/push.ts --queryparameters '{"session":"<uuid>","text":"...","at":"2026-12-04 08:00:00"}'
 //
 // Parameters (all through Script.queryParameters, JSON):
-//   action   "schedule" (default) | "list" | "cancel"
-//   session  Agent chat session id (required for schedule)
-//   text     message to send (required for schedule)
-//   delay    seconds from now -> one-shot time-interval trigger
-//   at       "yyyy-MM-dd HH:mm:ss" (one-shot) or "HH:mm" (recurring / next occurrence)
-//   repeat   "none" (default) | "daily" | "weekly"  (weekly needs weekday)
-//   weekday  1=Sunday ... 7=Saturday, used with repeat=weekly
-//   subtitle task description, shown as the notification subtitle (display only)
-//   silent   true to deliver without sound
-//   marker   true to append a small "⟦asp⟧" tail to the text, so the Agent can
-//            recognise a scheduled message and clean the delivered notification
-//   dryRun   true to only build and return the URL
-//   ids      array, cancel only these notification identifiers
+//   action    "schedule" (default) | "list" | "cancel"
+//   session   Agent chat session id (required for schedule) — shown as the notification subtitle
+//   text      the task itself (required for schedule) — shown as the notification body
+//   at        "yyyy-MM-dd HH:mm:ss" (one-shot) or "HH:mm" (recurring / next occurrence)
+//   repeat    "none" (default) | "daily" | "weekly"  (weekly needs weekday)
+//   weekday   1=Sunday ... 7=Saturday, used with repeat=weekly
+//   delay     seconds from now -> one-shot time-interval trigger (testing only)
+//   silent    true to deliver without sound
+//   marker    true to append a small "⟦asp⟧" tail to the text, so the Agent can
+//             recognise a scheduled message and clean the delivered notification
+//   dryRun    true to build the result without scheduling anything
+//   ids       array, cancel only these notification identifiers
 //
-// The title and body are intentionally NOT parameters: the title is the marker the
-// Shortcuts automation matches, and the body IS the deep link the shortcut opens.
-// Overriding either would silently break delivery.
+// Layout:
+//   subtitle = session id, body = text, tapAction.openURL = the chat without text.
+//   A Shortcuts notification automation receives the body and sends it into the chat,
+//   so the body IS the prompt — verified 2026-12-03. The tap action only opens the
+//   chat, because sending from both paths would post the task twice.
+//
+// The title is not a parameter: it is the fixed marker the automation matches.
 
 import { Notification, Script } from "scripting"
 
 const KIND = "agent-scheduled-tasks"
 /**
- * The app truncates a notification body at 256 characters, cutting raw bytes, so a
- * longer deep link arrives malformed and silently does nothing. Measured 2026-12-01:
- * a 463-character body came back cut at exactly 256, mid-way through a %XX escape.
+ * The app truncates a notification body at 256 characters, cutting raw bytes. The body
+ * is the prompt here, so anything longer would arrive clipped mid-sentence.
+ * Measured 2026-12-01: a 463-character body came back cut at exactly 256.
  */
 const MAX_BODY_CHARS = 256
 /** Default notification title: an automation matches on this string. Kept in plain ASCII to avoid collisions with other Scripting notifications. */
@@ -43,21 +46,22 @@ type Params = {
   at?: string
   repeat?: "none" | "daily" | "weekly"
   weekday?: number
-  subtitle?: string
   silent?: boolean
   marker?: boolean
   dryRun?: boolean
   ids?: string[]
 }
 
-function buildURL(session: string, text: string): string {
-  return (
-    "scripting://agent?sessionId=" +
-    encodeURIComponent(session) +
-    "&text=" +
-    encodeURIComponent(text) +
-    "&autoSend=true"
-  )
+/** Collapse whitespace: a notification body is one line, and the automation forwards it verbatim. */
+function oneLine(value: unknown): string {
+  return String(value ?? "")
+    .replace(/\s+/g, " ")
+    .trim()
+}
+
+/** Open the chat without adding a message — the tap action, so it never duplicates the automation. */
+function buildOpenURL(session: string): string {
+  return "scripting://agent?sessionId=" + encodeURIComponent(session)
 }
 
 function makeTrigger(p: Params): { trigger: any; desc: Record<string, any> } {
@@ -167,6 +171,7 @@ async function run() {
       notifications: mine.map(item => ({
         identifier: item.identifier,
         title: item.content?.title ?? "",
+        subtitle: item.content?.subtitle ?? "",
         body: item.content?.body ?? "",
         session: item.content?.userInfo?.session ?? null,
         text: item.content?.userInfo?.text ?? null,
@@ -190,45 +195,45 @@ async function run() {
   if (!session) throw new Error("session is required (Agent chat session id)")
   if (!rawText) throw new Error("text is required")
 
-  const text = p.marker === true ? rawText + "\n\n⟦asp⟧" : rawText
-
-  const url = buildURL(session, text)
+  const text = oneLine(p.marker === true ? rawText + " ⟦asp⟧" : rawText)
   const { trigger, desc } = makeTrigger(p)
 
-  // Fail loudly instead of scheduling a link that will be truncated into garbage.
-  if (url.length > MAX_BODY_CHARS) {
-    const overhead = url.length - encodeURIComponent(text).length
+  const subtitle = session
+  const body = text
+
+  // Fail loudly: the body is the prompt, and the app cuts it at 256 characters.
+  if (body.length > MAX_BODY_CHARS) {
     throw new Error(
-      `notification body would be ${url.length} chars, but the app truncates it at ${MAX_BODY_CHARS} ` +
-        `(the tap link would break). Overhead is ${overhead} chars, leaving ${MAX_BODY_CHARS - overhead} ` +
-        `for text = roughly ${Math.floor((MAX_BODY_CHARS - overhead) / 9)} Chinese characters. ` +
-        `Use a short trigger phrase and keep the detailed instructions in the workspace memory.`
+      `text would be ${body.length} characters, but the app truncates a notification body at ` +
+        `${MAX_BODY_CHARS}. Shorten it to ${MAX_BODY_CHARS} characters or fewer (roughly ` +
+        `${Math.floor(MAX_BODY_CHARS / 9)} Chinese characters, or ${MAX_BODY_CHARS} ASCII), ` +
+        `and put the long instructions in the workspace memory instead.`
     )
   }
 
-  if (p.dryRun) {
-    return {
-      action,
-      dryRun: true,
-      session,
-      text,
-      url,
-      urlLength: url.length,
-      budget: MAX_BODY_CHARS - url.length,
-      trigger: desc,
-      scheduled: false,
-    }
+  const openURL = buildOpenURL(session)
+  const summary = {
+    session,
+    text,
+    subtitle,
+    body,
+    bodyLength: body.length,
+    budget: MAX_BODY_CHARS - body.length,
+    openURL,
+    trigger: desc,
   }
+
+  if (p.dryRun) return { action, dryRun: true, ...summary, scheduled: false }
 
   const ok = await Notification.schedule({
     title: TITLE_MARKER,
-    subtitle: p.subtitle ? String(p.subtitle) : text.replace(/\s+/g, " ").slice(0, 40),
-    body: url,
+    subtitle,
+    body,
     silent: p.silent === true,
     trigger,
     threadIdentifier: "agent-scheduled-tasks",
     userInfo: { kind: KIND, session, text },
-    tapAction: { type: "openURL", url },
+    tapAction: { type: "openURL", url: openURL },
   })
 
   const all = await Notification.getAllPendings()
@@ -237,11 +242,7 @@ async function run() {
 
   return {
     action,
-    session,
-    text,
-    url,
-    urlLength: url.length,
-    trigger: desc,
+    ...summary,
     scheduled: ok,
     identifier: latest?.identifier ?? null,
     pendingCount: mine.length,
