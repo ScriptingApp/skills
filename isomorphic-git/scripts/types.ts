@@ -48,4 +48,6 @@ export interface GitCommand {
   timeoutMs?: number
   dryRun?: boolean
   includeStats?: boolean
+  runId?: number
+  limit?: number
 }

@@ -22,6 +22,16 @@ async function getStoredAuth(): Promise<{ username: string; token: string } | nu
 }
 
 /**
+ * Read-only callers (e.g. the `actions` command) must never open the auth page.
+ * Returns the stored token when present, otherwise undefined so public repositories
+ * keep working anonymously.
+ */
+export function getStoredTokenQuiet(): string | undefined {
+  const token = Keychain.get(KC_TOKEN_KEY)
+  return token || undefined
+}
+
+/**
  * 确保有认证信息
  * 1. 如果 inlineAuth 传入，直接使用（优先级最高，CI / 脚本场景）
  * 2. 检查 Keychain 是否已存储

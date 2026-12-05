@@ -139,6 +139,23 @@ Pull prechecks pending snapshots/reverts, unfinished operations and clean index/
 
 Pull now uses fetch→bounded target-tree preflight→fast-forward-only checkout(noUpdateHead)→branch ref last, refusing divergence. Clone always downloads noCheckout first and validates before expansion (explicit noCheckout stays unexpanded). The installed skill entry scripts/git.ts was live-tested on 2026-10-29 against ScriptingApp/skills: clean main fast-forwarded from 3e9d65ad1ea9ea194b943777dc8a9dc03b2792d5 to 1b77b99bed780f9cc3b3d122c42bfcb0506c29e2; a second pull returned Already up to date; an untracked temporary file produced WORKTREE_DIRTY at worktree-preflight without HTTP logs. The 164 non-README files matched the target commit archive byte-for-byte. Tested transport limits: timeoutMs=45000 and maxTransferBytes=16777216 (limit enforcement itself was not tested). Installed remote-commands.ts, remote-safety.ts and fs-adapter.ts matched that repository revision. Backups of worktree and gitdir were made before testing. Use the installed skill entry, not an arbitrary downloaded scripts directory: the latter returned EACCES in this environment and is not evidence of a pull failure. Clean fast-forward/up-to-date pull is now runtime-validated for this case; clone, divergence, budget exhaustion, interrupted writes, hostile trees and full UI responsiveness remain unvalidated. Errors may leave fetched metadata/objects; preserve evidence and inspect before retrying. Original pull-mock tests requiring vendor.pull do not verify this fetch chain and must be updated before counting a regression.
 
+# GitHub Actions status (read-only)
+
+`command:"actions"` reports GitHub Actions runs for the repository's configured remote (default `origin`). It is read-only: no repository lock, no worktree/index/ref writes, and it never prints a token. Only GitHub remotes are supported (`https://github.com/<owner>/<repo>[.git]` or `git@github.com:<owner>/<repo>.git`); anything else fails with `ACTIONS_UNSUPPORTED_HOST`.
+
+| `op` | Behaviour |
+|---|---|
+| `list` (default) | Newest `limit` runs (default5, max20) with `id/status/conclusion/head/branch/event/url`; `latest` mirrors the first entry. `ref` filters by branch. |
+| `run` | One run plus job/step detail and `failedSteps`. `runId` optional; defaults to the newest run. |
+| `logs` | Run detail plus failure findings extracted from the log archive (max40 lines, each trimmed to300 chars). |
+| `wait` | Polls the newest run every5s until it completes or `timeoutMs` expires (default120s, max15min). A failed run also returns `logs.findings`; a log download problem returns `logError` instead of hiding the run result. |
+
+Authentication uses the stored Keychain token silently and never opens the auth page; without a token only public repositories and unauthenticated rate limits are available. `auth:{password}` may be supplied inline. Log archives are bounded by `maxTransferBytes` (default16MiB) and fail with `ACTIONS_LOGS_TOO_LARGE` before parsing. HTTP failures surface as `ACTIONS_HTTP_<status>` with a short hint; no response body or credential is echoed.
+
+```bash
+scripting-ts run <skill_dir>/scripts/git.ts --queryparameters '{"command":"actions","dir":"/path/proj","op":"wait","timeoutMs":240000}' --timeout 300
+```
+
 # Authentication expiry recovery
 
 For interactive push/pull/clone, HTTP401 prompts the Git auth page with a rejected-token explanation and an empty token field (username preserved). Save replaces Keychain credentials and retries only that rejected HTTP request once; cancellation stops with AUTH_CANCELLED, a second401 stops with AUTH_FAILED.403 is not treated as expiredtoken and does not automatically prompt. Explicit inline auth/CI does not open an interactive retry page. No token is returned in command results or logs.
@@ -147,7 +164,7 @@ For interactive push/pull/clone, HTTP401 prompts the Git auth page with a reject
 
 | Parameter | Type | Notes |
 |---|---|---|
-| `command` | string ✅ | `init` `add` `rm` `commit` `log` `status` `branch` `checkout` `diff` `restore` `stash` `revert` `remote` `push` `pull` `clone` `tag` `list` `remove` `inspect` `recover` `prune` |
+| `command` | string ✅ | `init` `add` `rm` `commit` `log` `status` `branch` `checkout` `diff` `restore` `stash` `revert` `remote` `push` `pull` `clone` `tag` `actions` `list` `remove` `inspect` `recover` `prune` |
 | `dir` | string ✅* | Absolute path to the project workdir. *not required for `list`. |
 | `name` | string | Repository name (`init`) or branch name (`branch` create). |
 | `filepath` | string | File path relative to `dir`. |
@@ -156,7 +173,9 @@ For interactive push/pull/clone, HTTP401 prompts the Git auth page with a reject
 | `depth` | number | Log entries cap, or clone depth. |
 | `ref` | string | Branch/commit/tag for `checkout`/`revert`/`push`/`pull`/`clone`. |
 | `refA`, `refB` | string | Ref-to-ref `diff`. Supports `HEAD~N` / `<ref>^` syntax. |
-| `op` | string | Sub-op for `stash` (`push/pop/apply/drop/list/clear/create`), `remote` (`add/remove/list`), `tag` (`create/list/delete`). |
+| `op` | string | Sub-op for `stash` (`push/pop/apply/drop/list/clear/create`), `remote` (`add/remove/list`), `tag` (`create/list/delete`), `actions` (`list/run/logs/wait`). |
+| `runId` | integer | `actions`: workflow run id; omit to use the newest run. |
+| `limit` | integer | `actions list`: number of runs (default5, max20). |
 | `refIdx` | number | Stash index for `apply/drop/pop` (default 0). |
 | `checkout` | boolean | `branch`: checkout after create (default true). |
 | `url` | string | Remote URL for `remote add` / `clone`. |
@@ -193,6 +212,7 @@ For interactive push/pull/clone, HTTP401 prompts the Git auth page with a reject
 | `restore` | `filepath` | — |
 | `stash` | — | `op`, `message`, `refIdx` |
 | `revert` | `ref` | `author` |
+| `actions` | — | `op` (`list`/`run`/`logs`/`wait`), `runId`, `limit`, `ref`, `timeoutMs`, `maxTransferBytes` |
 | `remote` | `op` | `remote`, `url` |
 | `push` / `pull` | — | `remote`, `ref`, `auth`, `force` (push) |
 | `clone` | `url` | `ref`, `depth`, `singleBranch`, `noCheckout`, `auth` |

@@ -4,7 +4,7 @@
   "properties": {
     "command": {
       "type": "string",
-      "enum": ["init", "add", "rm", "commit", "log", "status", "branch", "checkout", "diff", "restore", "stash", "revert", "remote", "push", "pull", "clone", "tag", "list", "remove", "inspect", "recover", "prune"],
+      "enum": ["init", "add", "rm", "commit", "log", "status", "branch", "checkout", "diff", "restore", "stash", "revert", "remote", "push", "pull", "clone", "tag", "actions", "list", "remove", "inspect", "recover", "prune"],
       "description": "Git command to execute"
     },
     "snapshotId": { "type": "string", "description": "recover: exact pending snapshot id from inspect." },
@@ -19,6 +19,8 @@
       "type": "string",
       "description": "Absolute path to the project (workdir) directory. Required for all commands except 'list' and inspect/recover/prune with scope map."
     },
+    "runId": { "type": "integer", "minimum": 1, "description": "actions: workflow run id. Omit to use the newest run." },
+    "limit": { "type": "integer", "minimum": 1, "maximum": 20, "description": "actions list: number of runs to return (default 5, max 20)." },
     "name": {
       "type": "string",
       "description": "Repository name for gitdir (init), or branch name (branch)."
@@ -61,7 +63,7 @@
     },
     "op": {
       "type": "string",
-      "description": "Sub-operation for stash (push/pop/apply/drop/list/clear/create), remote (add/remove/list), tag (create/list/delete)."
+      "description": "Sub-operation for stash (push/pop/apply/drop/list/clear/create), remote (add/remove/list), tag (create/list/delete), actions (list/run/logs/wait)."
     },
     "refIdx": {
       "type": "number",

@@ -13,7 +13,8 @@ import { loadBufferPolyfill } from "./polyfills"
 import { createFS } from "./fs-adapter"
 import { loadGit } from "./git-loader"
 import { getGitdir as defaultGetGitdir, GIT_REPOS_DIR as defaultRoot, getExistingGitdir as defaultExisting, gitList as defaultList, gitRemoveRepo as defaultRemove } from "./repo-map"
-import { ensureAuth, reauthenticateStoredAuth, AUTH_CANCELLED_ERROR } from "./auth"
+import { ensureAuth, reauthenticateStoredAuth, AUTH_CANCELLED_ERROR, getStoredTokenQuiet } from "./auth"
+import { gitActions } from "./github-actions"
 import type { GitCommand } from "./types"
 import {
   gitInit, gitAdd, gitRemove, gitCommit, gitLog, gitStatus, gitBranch,
@@ -26,7 +27,6 @@ export async function dispatchGit(params:GitCommand, repo?:{root:string;resolve:
   const getGitdir=repo?.resolve||defaultGetGitdir, getExistingGitdir=repo?.existing||defaultExisting, gitList=repo?.list||defaultList, gitRemoveRepo=repo?.remove||defaultRemove, GIT_REPOS_DIR=repo?.root||defaultRoot
   const transportOptions = { maxTransferBytes: params.maxTransferBytes, timeoutMs: params.timeoutMs }
   const { command, dir, name, filepath, message, author, depth, ref, checkout, refA, refB, op, refIdx, url, remote, force, tag, oid, lightweight, singleBranch, noCheckout, auth, maxFiles, summaryOnly } = params
-
   if (!command) {
     return { ok: false, error: "Missing 'command' parameter" }
   }
@@ -42,7 +42,7 @@ export async function dispatchGit(params:GitCommand, repo?:{root:string;resolve:
     return fs
   }
   try {
-    const knownCommands = ['recover','prune','inspect','init','add','rm','commit','log','status','branch','checkout','diff','restore','list','remove','stash','revert','remote','push','pull','clone','tag']
+    const knownCommands = ['recover','prune','inspect','init','add','rm','commit','log','status','branch','checkout','diff','restore','list','remove','stash','revert','remote','push','pull','clone','tag','actions']
     if (!knownCommands.includes(command)) throw new Error(`Unknown command: ${command}`)
     if (command !== 'list' && !(['inspect','recover','prune'].includes(command) && params.scope === 'map') && !dir) throw new Error("Missing 'dir' parameter")
     if (['add','rm','status','restore'].includes(command) && !filepath) throw new Error("Missing 'filepath' parameter")
@@ -52,7 +52,7 @@ export async function dispatchGit(params:GitCommand, repo?:{root:string;resolve:
     operationContext = createCommandOperationContext(params.command, { deadlineMs: params.timeoutMs, backend: 'auto' })
     if (!['list', 'remove', 'inspect','recover','prune'].includes(command)) {
       if (!dir) throw new Error("Missing 'dir' parameter")
-      const readOnly = ['status', 'log', 'diff'].includes(command) || (['add','revert'].includes(command) && params.dryRun)
+      const readOnly = ['status', 'log', 'diff', 'actions'].includes(command) || (['add','revert'].includes(command) && params.dryRun)
       resolvedGitdir = readOnly || command==='revert' ? await getExistingGitdir(dir) : await getGitdir(dir, command === 'init' || command === 'clone' ? name : undefined)
       if (!resolvedGitdir)throw new Error('Repository resolver returned no path')
       if (!readOnly) {
@@ -186,6 +186,25 @@ export async function dispatchGit(params:GitCommand, repo?:{root:string;resolve:
         if (!dir) throw new Error("Missing 'dir' parameter")
         result = await gitTag(git, await commandMakeFS(dir), dir, op || 'list', tag, message, oid, lightweight)
         break
+
+      case 'actions': {
+        if (!dir) throw new Error("Missing 'dir' parameter")
+        const fs = await commandMakeFS(dir)
+        const remotes = await git.listRemotes({ fs, dir, gitdir: resolvedGitdir })
+        const remoteName = remote || 'origin'
+        const entry = (remotes || []).find((r: any) => r.remote === remoteName) || (remotes || []).find((r: any) => r.remote === 'origin')
+        if (!entry || !entry.url) throw new Error(`No '${remoteName}' remote URL configured for this repository`)
+        result = await gitActions(entry.url, {
+          op,
+          runId: params.runId,
+          limit: params.limit,
+          ref,
+          timeoutMs: params.timeoutMs,
+          maxTransferBytes: params.maxTransferBytes,
+          token: auth?.password || getStoredTokenQuiet()
+        })
+        break
+      }
 
       default:
         throw new Error(`Unknown command: ${command}`)
