@@ -53,4 +53,6 @@ On pushes to `main`, the [release workflow](./.github/workflows/release.yml) pac
 
 ## License
 
-MIT
+Unless otherwise noted, this repository is licensed under the [GNU General Public License, version 3 only](./LICENSE) (`GPL-3.0-only`).
+
+Separately licensed projects and third-party dependencies retain their own licenses and copyright notices. This change does not revoke permissions previously granted under the MIT License.
