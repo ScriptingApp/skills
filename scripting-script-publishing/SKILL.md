@@ -24,7 +24,7 @@ Use this skill when the user asks to:
 | Path | Use for | Discovery | Trust |
 |---|---|---|---|
 | **A. Official `ScriptingApp/scripts`** | scripts contributed to the official collection; PR required | released on push to `main` | `official` |
-| **B. Author-owned repo** (single or multi-script) | scripts kept in the user's own repository; no PR | GitHub topic scan every 30 min | `unverified` |
+| **B. Author-owned repo** (single or multi-script) | scripts kept in the user's own repository; no PR | GitHub topic scan every 30 min (`7,37 * * * *`) | `unverified` |
 
 Ask the user which path they want when it is not already clear; never push, open a PR, or change repo visibility/topics without confirmation.
 
@@ -134,7 +134,7 @@ Include the script name/slug, what it does, and a checklist:
 
 ## Path B — Author-owned repository (no PR)
 
-Any public GitHub repository tagged with the topic **`scripting-script`** is scanned by a scheduled workflow in `ScriptingApp/scripts` (every 30 minutes, plus manual `workflow_dispatch`). No pull request is needed.
+Any public GitHub repository tagged with the topic **`scripting-script`** is scanned by a scheduled workflow in `ScriptingApp/scripts` (cron `7,37 * * * *`, every 30 minutes off the top of the hour, plus manual `workflow_dispatch`). No pull request is needed.
 
 Repository requirements:
 
@@ -195,9 +195,9 @@ my-scripts/
 
 What discovery records:
 
-- Entries are validated, hashed (deterministic tree hash), and published as **`trust: "unverified"`**; they are never verified or merged into official entries.
+- Entries are validated, hashed (deterministic tree hash), and published as **`trust: "unverified"`**; they are never verified or merged into official entries. In user-facing wording, describe them as **third-party** scripts (the internal trust value stays `unverified`).
 - `author` defaults to the repo owner; `license` comes from `LICENSE` or the repo license; `version` defaults to `0.0.0` if invalid.
-- The scanner runs at most every 30 minutes; pushing new commits (bump `version` when behavior changes) updates the entry on the next scan.
+- The scanner runs on the `7,37 * * * *` schedule (at most every 30 minutes); pushing new commits (bump `version` when behavior changes) updates the entry on the next scan.
 
 ---
 
@@ -217,7 +217,7 @@ Top-level document: `schemaVersion`, `version`, `generatedAt`, `scripts[]`. Each
 - trust: `trust` is one of:
   - `official` — curated in `ScriptingApp/scripts`; includes the `.scripting` package URL.
   - `community` — reviewed/curated entries that are not part of the official release pipeline.
-  - `unverified` — automatically discovered from GitHub topics; examine the source before installing.
+  - `unverified` — automatically discovered from GitHub topics; describe these to users as **third-party** scripts, and examine the source before installing.
 - **Official slug precedence**: entries are deduplicated by slug, and official entries win. An external entry whose slug collides with an official (or earlier) slug is dropped — pick a distinct slug.
 
 Verify after publishing:
@@ -236,7 +236,7 @@ curl -fsSL -H "Accept: application/vnd.github+json" \
 curl -fsSL "https://raw.githubusercontent.com/<owner>/<repo>/<branch>/script.json"
 ```
 
-Allow up to 30 minutes after adding the topic or pushing commits. For official scripts, wait for the release workflow run on `main` before checking the `.scripting` URL.
+Allow up to 30 minutes (the next `7,37 * * * *` tick) after adding the topic or pushing commits. For official scripts, wait for the release workflow run on `main` before checking the `.scripting` URL.
 
 ---
 
@@ -328,7 +328,7 @@ Authorization: Bearer <token>
 {"ref":"main"}
 ```
 
-Requires a token with Actions write access on `ScriptingApp/scripts`; otherwise wait for the next 30-minute cron run.
+Requires a token with Actions write access on `ScriptingApp/scripts`; otherwise wait for the next `7,37 * * * *` cron run.
 
 ---
 
