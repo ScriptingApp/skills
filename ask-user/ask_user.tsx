@@ -27,6 +27,7 @@ export type AskUserProps = {
   defaultSelected?: string[]
   minSelections?: number
   maxSelections?: number
+  mailbox?: string
   submitLabel?: string
   /** 非空时进入多问题模式；question / description 作为整张卡片的标题与副标题。 */
   questions?: AskUserQuestion[]
@@ -122,7 +123,7 @@ function normalize(raw: AskUserQuestion | null | undefined, index: number, withI
 export default function AskUser({
   question, description, options = [], mode = "single", allowCustom = false,
   customPlaceholder = "输入你的答案", defaultSelected = [], minSelections = 1,
-  maxSelections, submitLabel = "提交答案", questions,
+  maxSelections, submitLabel, questions, mailbox,
 }: AskUserProps) {
   const multi = Array.isArray(questions) && questions.length > 0
   const badQuestions = questions !== undefined && questions !== null && !Array.isArray(questions)
@@ -156,14 +157,45 @@ export default function AskUser({
   }
 
   const { response, responseState } = useAgentResponse()
-  const status = responseState.status
+  const [saved, setSaved] = useState(false)
+  const quiet = mailbox !== undefined
+  const status = quiet ? (saved ? "sent" : "idle") : responseState.status
   const locked = status !== "idle" && status !== "unavailable"
+
+  // Indent continuation lines so pasted text cannot create another answer or question.
+  function indent(text: string) { return text.replace(/\n/g, "\n  ") }
+  function heading(config: Config, i: number) {
+    return (multi ? `${i + 1}. ` : "") + indent(config.question)
+  }
+  function optionName(config: Config, item: Choice) {
+    const duplicate = config.items.some(o => o !== item && o.label === item.label)
+    return indent(duplicate ? `${item.label}（选项 ${config.items.indexOf(item) + 1}）` : item.label)
+  }
+
+  const messageTitle = multi && typeof question === "string" && question.trim() ? indent(question.trim()) : "我的答案"
+  const messageHeader = multi ? `📋 ${messageTitle} · 共 ${configs.length} 题\n\n` : ""
 
   function initialLiveState(): Record<string, LiveState> {
     const initial: Record<string, LiveState> = {}
     let restored: Record<string, { selectedIds: string[]; customAnswer: string | null }> = {}
-    try {
-      const parsed = JSON.parse(responseState.value || "{}")
+    const raw = quiet ? "" : responseState.value || ""
+    const value = raw.startsWith(messageHeader) ? raw.slice(messageHeader.length) : raw
+    if (value.startsWith(heading(configs[0], 0) + "\n")) {
+      const blocks = value.split("\n\n")
+      configs.forEach((config, i) => {
+        const prefix = heading(config, i) + "\n"
+        if (!blocks[i]?.startsWith(prefix)) return
+        const saved: { selectedIds: string[]; customAnswer: string | null } = { selectedIds: [], customAnswer: null }
+        for (const line of blocks[i].slice(prefix.length).split(/\n(?!  )/)) {
+          if (line.startsWith("→ ") || line.startsWith("✓ ")) {
+            const item = config.items.find(o => optionName(config, o) === line.slice(2))
+            if (item) saved.selectedIds.push(item.id)
+          } else if (line.startsWith("✎ ")) saved.customAnswer = line.slice(2).replace(/\n  /g, "\n")
+        }
+        restored[config.key] = saved
+      })
+    } else if (value) try {
+      const parsed = JSON.parse(value)
       if (multi && parsed && Array.isArray(parsed.questions)) {
         parsed.questions.forEach((item: unknown, index: number) => {
           const config = configs[index]
@@ -195,6 +227,8 @@ export default function AskUser({
   const [live, setLive] = useState<Record<string, LiveState>>(initialLiveState())
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [error, setError] = useState("")
+  const [review, setReview] = useState(false)
+  const [busy, setBusy] = useState(false)
 
   function liveOf(config: Config): LiveState {
     return live[config.key] ?? { selected: config.defaultSelected, customEnabled: false, text: "" }
@@ -240,46 +274,37 @@ export default function AskUser({
     else setQuestionError(config.key, `最多选择 ${config.max} 项，请先取消一项。`)
   }
 
-  function describe(entry: Evaluation) {
-    const { config, chosen, custom } = entry
-    const selectedLabels = chosen.map(id => config.items.find(o => o.id === id)?.label ?? id)
-    const customAnswer = custom ? custom : null
-    const answers = customAnswer ? [...selectedLabels, customAnswer] : selectedLabels
-    return {
-      id: config.id,
-      question: config.question,
-      mode: config.single ? "single" as const : "multiple" as const,
-      selectedIds: chosen,
-      selectedLabels,
-      customAnswer,
-      answers,
-    }
-  }
-
   async function submit() {
-    if (status !== "idle" || invalid) return
+    if (status !== "idle" || invalid || busy || !review) return
+    setBusy(true)
     setError("")
-    const details = evaluations.map(entry => {
-      const base = describe(entry)
-      return entry.config.single ? { ...base, selected: base.answers[0] ?? null } : base
+    const blocks = evaluations.map(({ config, chosen, custom }, i) => {
+      const lines = [heading(config, i)]
+      for (const id of chosen) {
+        const item = config.items.find(o => o.id === id)!
+        lines.push((quiet ? "→ " : "✓ ") + optionName(config, item))
+      }
+      if (custom) lines.push("✎ " + indent(custom))
+      if (lines.length === 1) lines.push("— 已跳过")
+      return lines.join("\n")
     })
-    let payload: Record<string, unknown>
-    if (multi) {
-      const answersById: Record<string, string[]> = {}
-      const skipped: string[] = []
-      evaluations.forEach((entry, index) => {
-        Object.defineProperty(answersById, entry.config.id, { value: details[index].answers, enumerable: true, configurable: true, writable: true })
-        if (entry.count === 0) skipped.push(entry.config.id)
-      })
-      payload = { multi: true, questions: details, answers: answersById, skipped }
-    } else {
-      const detail = details[0] as unknown as Record<string, unknown>
-      payload = { ...detail, id: undefined }
-    }
     try {
-      await response(JSON.stringify(payload))
+      const text = blocks.join("\n\n")
+      if (quiet) {
+        if (typeof mailbox !== "string" || !/^\/[^\n]*\/scripting-agent\/workspace\/[^/]+\/\.ask-user-[0-9a-f]{32}$/.test(mailbox) || /\/\.{1,2}\//.test(mailbox)) throw new Error("静默通道无效，请重新提问。")
+        const data = JSON.stringify({ id: mailbox.split("/").pop(), text })
+        if (encodeURIComponent(data).replace(/%[0-9A-F]{2}/g, "x").length > 65536) throw new Error("答案超过 64 KiB，请缩短后提交。")
+        if (!await FileManager.exists(mailbox + "/open") || await FileManager.exists(mailbox + "/answer")) throw new Error("这张卡片已提交或已过期，请重新提问。")
+        await FileManager.writeAsString(mailbox + "/answer", data)
+        setSaved(true)
+      } else {
+        await response(messageHeader + text)
+      }
     } catch (e) {
+      setReview(false)
       setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
     }
   }
 
@@ -326,13 +351,45 @@ export default function AskUser({
     return message ? <Text font="caption" foregroundStyle="red">{message}</Text> : null
   }
 
+  const submitText = typeof submitLabel === "string" && submitLabel.trim() ? submitLabel : quiet ? "静默提交" : "确认发送"
+  if ((review && status === "idle") || status === "sent" || status === "pending" || status === "sending") {
+    const receiptStatus = status === "idle" ? (busy ? "提交中…" : "待确认") : status === "sent" ? "✓ 已提交" : status === "pending" ? "已排队" : "发送中…"
+    return <VStack alignment="leading" spacing={12} padding={16}
+      background={{ style: { light: "#F5F7F4", dark: "#18211C" }, shape: { type: "rect", cornerRadius: 22 } }}>
+      <HStack>
+        <Text font="title2" bold foregroundStyle={titleColor}>我的答案</Text>
+        <Spacer />
+        <Text font="caption" foregroundStyle={accent}>{multi ? `${receiptStatus} · 已答 ${answered}/${configs.length} 题` : receiptStatus}</Text>
+      </HStack>
+      {multi && question ? <Text font="subheadline" foregroundStyle={subColor}>{question}</Text> : null}
+      {status === "idle" ? <Text font="caption" foregroundStyle={subColor}>{quiet ? "仅供本轮助手读取，不新增聊天消息。" : "确认后，所有回答会合并为一条新消息。"}</Text> : null}
+      {status === "pending" ? <Text font="caption" foregroundStyle={subColor}>可在聊天队列中编辑或取消。</Text> : null}
+      {evaluations.map(({ config, chosen, custom, count }, i) => <VStack key={config.key} alignment="leading" spacing={8} padding={14}
+        background={{ style: normal, shape: { type: "rect", cornerRadius: 16 } }}>
+        <HStack><Text font="subheadline" foregroundStyle={subColor}>{multi ? `${i + 1}. ${config.question}` : config.question}</Text><Spacer /></HStack>
+        {chosen.map(id => {
+          const item = config.items.find(o => o.id === id)!
+          return <Text key={id} font="headline" foregroundStyle={accent} padding={8}
+            background={{ style: active, shape: { type: "rect", cornerRadius: 10 } }}>{`${item.emoji || "✓"} ${optionName(config, item)}`}</Text>
+        })}
+        {custom ? <Text font="body" foregroundStyle={titleColor}>{`✎ ${custom}`}</Text> : null}
+        {!count ? <Text font="caption" foregroundStyle={subColor}>已跳过</Text> : null}
+      </VStack>)}
+      {status === "idle" ? <HStack spacing={14}>
+        <Button disabled={busy} action={() => setReview(false)}><Text foregroundStyle={accent}>返回修改</Text></Button>
+        <Button disabled={busy} buttonStyle="plain" action={submit}>
+          <HStack padding={12} background={{ style: "#38704F", shape: { type: "rect", cornerRadius: 14 } }}>
+            <Spacer /><Text font="headline" foregroundStyle="white">{busy ? "提交中…" : submitText}</Text><Spacer />
+          </HStack>
+        </Button>
+      </HStack> : null}
+    </VStack>
+  }
+
   const statusText = {
     idle: invalid ? invalid.error : multi
-      ? `已完成 ${answered}/${configs.length} 题，提交后将发送到当前对话。`
-      : `已选择 ${totalCount} 项，提交后将发送到当前对话。`,
-    pending: "已进入发送队列，可在聊天队列中编辑或取消。",
-    sending: "正在发送你的答案…",
-    sent: "✓ 答案已发送到当前对话。",
+      ? `已完成 ${answered}/${configs.length} 题，下一步预览，不会发送。`
+      : `已选择 ${totalCount} 项，下一步预览，不会发送。`,
     failed: "发送中断，请在对话中重试，不要重复提交。",
     unavailable: "预览模式 · 在主聊天的卡片中才能提交。",
   }[status]
@@ -342,8 +399,7 @@ export default function AskUser({
     : `${configs[0].single ? "单选" : "多选"}${configs[0].allowCustom ? " · 支持自定义答案" : ""}${configs[0].min === 0 ? " · 可跳过" : ""}`
   const cardTitle = multi ? (typeof question === "string" ? question : "") : configs[0].question
   const cardDescription = multi ? (typeof description === "string" ? description : "") : configs[0].description
-  const submitText = typeof submitLabel === "string" && submitLabel.trim() ? submitLabel : "提交答案"
-  const blocked = status !== "idle" || !!invalid
+  const blocked = status !== "idle" || !!invalid || busy
 
   return <VStack alignment="leading" spacing={16} padding={20}
     background={{ style: { light: "#F5F7F4", dark: "#18211C" }, shape: { type: "rect", cornerRadius: 24 } }}>
@@ -365,12 +421,12 @@ export default function AskUser({
         {optionsView(configs[0], liveOf(configs[0]))}
         {errorView(evaluations[0])}
       </VStack>}
-    <Button buttonStyle="plain" disabled={blocked} action={submit}>
+    <Button buttonStyle="plain" disabled={blocked} action={() => { setError(""); setReview(true) }}>
       <HStack padding={16} background={{ style: blocked ? { light: "#6F7D73", dark: "#455B4C" } : "#38704F", shape: { type: "rect", cornerRadius: 16 } }}>
-        <Spacer /><Text font="headline" foregroundStyle="white">{status === "sent" ? "已提交 ✓" : status === "pending" ? "已排队…" : status === "sending" ? "正在发送…" : submitText}</Text><Spacer />
+        <Spacer /><Text font="headline" foregroundStyle="white">查看我的答案</Text><Spacer />
       </HStack>
     </Button>
     <Text font="caption" foregroundStyle={subColor}>{statusText}</Text>
-    {error || responseState.error ? <Text font="caption" foregroundStyle="red">{error || responseState.error?.message || "发送失败"}</Text> : null}
+    {error || (!quiet && responseState.error) ? <Text font="caption" foregroundStyle="red">{error || responseState.error?.message || "发送失败"}</Text> : null}
   </VStack>
 }
